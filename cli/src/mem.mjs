@@ -35,10 +35,10 @@ export async function fetchEntry(cfg, key) {
 // ---- tasks and asks share one text shape ----
 // A title line, then one `Field: value` line per field. `Link:` may repeat.
 export const TASK_STATUSES = ["doing", "blocked", "review", "todo", "done"];
-const TASK_FIELDS = ["Status", "Owner", "Next", "Due"];
+const TASK_FIELDS = ["Status", "Project", "Owner", "Next", "Due"];
 
 export const ASK_STATUSES = ["open", "working", "answered"];
-const ASK_FIELDS = ["Kind", "To", "From", "Status", "Note", "Reply"];
+const ASK_FIELDS = ["Kind", "To", "Project", "From", "Status", "Note", "Reply"];
 
 /** work: do the task. update: find its latest state and refresh the task. */
 export const ASK_KINDS = ["work", "update"];
@@ -95,13 +95,19 @@ export async function sendAsk(cfg, id, to, note = "", kind = "work") {
   if (!ASK_KINDS.includes(kind)) throw new Error(`kind must be one of: ${ASK_KINDS.join(", ")}`);
   const task = await fetchEntry(cfg, taskKey(id));
   if (!task) throw new Error(`no task "${taskKey(id)}"`);
-  const title = parseTask(task.text).title;
+  const { title, fields } = parseTask(task.text);
   const verb = kind === "update" ? "Get the latest on" : "Work on";
   // Fields are one per line, so a multi-line prompt is stored with escaped newlines.
   note = String(note || "").trim().replace(/\r?\n/g, "\\n");
   const ask = {
     title: `${verb} ${taskKey(id)}${title ? `: ${title}` : ""}`,
-    fields: { Kind: kind, To: to, From: cfg.name, Status: "open", ...(note ? { Note: note } : {}) },
+    fields: {
+      Kind: kind, To: to,
+      // The task's project goes on the ask, so `inbox --project` can route it.
+      ...(fields.Project ? { Project: fields.Project } : {}),
+      From: cfg.name, Status: "open",
+      ...(note ? { Note: note } : {}),
+    },
     links: [],
     extra: [],
   };
