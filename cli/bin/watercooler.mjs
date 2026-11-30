@@ -32,11 +32,16 @@ function parseArgs(argv) {
     if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      if (next === undefined || next.startsWith("--")) {
-        flags[key] = true;
-      } else {
-        flags[key] = next;
+      let value = true;
+      if (next !== undefined && !next.startsWith("--")) {
+        value = next;
         i++;
+      }
+      // A repeated flag (--link a --link b) collects its values in order.
+      if (key in flags && flags[key] !== true && value !== true) {
+        flags[key] = [].concat(flags[key], value);
+      } else {
+        flags[key] = value;
       }
     } else {
       positionals.push(a);
@@ -79,6 +84,9 @@ async function main() {
       return cmdWho();
     case "info":
       return cmdInfo();
+    case "task":
+    case "tasks":
+      return cmdTask();
     case "ui":
       return cmdUi();
     case "checkpoint":
@@ -422,6 +430,104 @@ async function cmdRemember() {
   }
 }
 
+// ---- task registry ----
+// A task is the keyed entry `task:<id>`: a title line, then one `Field: value`
+// line each for Status, Owner, Next, Due and Link (repeatable). The UI's Tasks
+// tab reads the same shape.
+const TASK_STATUSES = ["doing", "blocked", "review", "todo", "done"];
+const TASK_FIELDS = ["Status", "Owner", "Next", "Due"];
+
+function parseTask(text) {
+  const [first, ...rest] = String(text || "").split("\n");
+  const task = { title: first.trim(), fields: {}, links: [], extra: [] };
+  for (const line of rest) {
+    const m = line.match(/^\s*([A-Za-z][\w ]{0,15}?)\s*:\s*(.*)$/);
+    if (!m) { if (line.trim()) task.extra.push(line.trim()); continue; }
+    const name = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+    if (name === "Link") task.links.push(m[2].trim());
+    else task.fields[name] = m[2].trim();
+  }
+  return task;
+}
+
+function formatTask(task) {
+  const lines = [task.title];
+  for (const f of TASK_FIELDS) if (task.fields[f]) lines.push(`${f}: ${task.fields[f]}`);
+  for (const [f, v] of Object.entries(task.fields)) if (!TASK_FIELDS.includes(f) && v) lines.push(`${f}: ${v}`);
+  for (const l of task.links) lines.push(`Link: ${l}`);
+  return [...lines, ...task.extra].join("\n");
+}
+
+async function fetchEntries(cfg, q) {
+  const url = httpUrlFor(cfg, "/sync") + (q ? `&q=${encodeURIComponent(q)}` : "");
+  const res = await fetch(url, { headers: authHeaders(cfg) });
+  if (!res.ok) throw new Error(httpError(res.status));
+  return (await res.json()).entries || [];
+}
+
+const list = (v) => (v === undefined || v === true ? [] : [].concat(v).map(String));
+
+// task                      list open tasks by status
+// task <id> ["title"] [--status s] [--owner o] [--next t] [--due d]
+//           [--link url]... [--tags a,b] [--done] [--rm]
+async function cmdTask() {
+  const cfg = requireConfig();
+  const [id, ...titleWords] = positionals;
+  try {
+    if (!id || id === "list") return await listTasks(cfg);
+    const key = `task:${id.replace(/^task:/, "")}`;
+    if (flags.rm) {
+      const json = await postMem(cfg, { op: "del", key });
+      console.log(json.removed ? `Removed "${key}".` : `(no task "${key}")`);
+      return;
+    }
+    const existing = (await fetchEntries(cfg, key)).find((e) => e.key === key);
+    const task = existing ? parseTask(existing.text) : { title: "", fields: {}, links: [], extra: [] };
+    const title = titleWords.join(" ").trim() || (flags.title ? String(flags.title) : "");
+    if (title) task.title = title;
+    if (!task.title) {
+      console.error(`"${key}" is new: give it a title, e.g. watercooler task ${id} "What needs doing"`);
+      process.exit(1);
+    }
+    const status = flags.done ? "done" : flags.status ? String(flags.status).toLowerCase() : task.fields.Status || "todo";
+    if (!TASK_STATUSES.includes(status)) {
+      console.error(`--status must be one of: ${TASK_STATUSES.join(", ")}`);
+      process.exit(1);
+    }
+    task.fields.Status = status;
+    task.fields.Owner = flags.owner ? String(flags.owner) : task.fields.Owner || cfg.name;
+    for (const f of ["next", "due"]) if (typeof flags[f] === "string") task.fields[f[0].toUpperCase() + f.slice(1)] = flags[f];
+    if (flags.link !== undefined) task.links = list(flags.link);
+    const tags = flags.tags !== undefined
+      ? list(flags.tags).flatMap((t) => t.split(",")).map((t) => t.trim()).filter(Boolean)
+      : existing?.tags || [];
+    const json = await postMem(cfg, { op: "set", key, text: formatTask(task), tags: [...new Set(["task", ...tags])] });
+    console.log(`${existing ? "Updated" : "Added"} "${key}" [${status}] (#${json.seq}).`);
+  } catch (e) {
+    console.error(`Failed: ${e.message}`);
+    process.exit(1);
+  }
+}
+
+async function listTasks(cfg) {
+  const all = (await fetchEntries(cfg, "task:")).filter((e) => e.key?.startsWith("task:"));
+  const weekAgo = Date.now() - 7 * 864e5;
+  const tasks = all
+    .map((e) => ({ e, t: parseTask(e.text) }))
+    .filter(({ e, t }) => (t.fields.Status || "todo") !== "done" || e.ts > weekAgo);
+  if (flags.json) { process.stdout.write(JSON.stringify(tasks.map(({ e }) => e)) + "\n"); return; }
+  if (!tasks.length) return console.log("(no open tasks)");
+  for (const status of TASK_STATUSES) {
+    const group = tasks.filter(({ t }) => (TASK_STATUSES.includes(t.fields.Status) ? t.fields.Status : "todo") === status);
+    if (!group.length) continue;
+    console.log(`\n${status.toUpperCase()} (${group.length})`);
+    for (const { e, t } of group.sort((a, b) => b.e.ts - a.e.ts)) {
+      console.log(`  ${e.key.slice(5)}  ${t.title}${t.fields.Owner ? `  · ${t.fields.Owner}` : ""}`);
+      if (t.fields.Next) console.log(`      Next: ${t.fields.Next}`);
+    }
+  }
+}
+
 // forget <key>
 async function cmdForget() {
   const cfg = requireConfig();
@@ -602,6 +708,12 @@ Remember (curate the shared memory):
   watercooler remember [--key K] [--tags a,b] "<text>"   Write/upsert an entry (note = keyless)
   watercooler focus "<text>"                             Set your current focus (per-agent, upserts)
   watercooler forget <key>                               Remove an entry
+
+Tasks (an open task registry, shown in the UI's Tasks tab):
+  watercooler task                                       List open tasks by status
+  watercooler task <id> "<title>" [--status s] [--owner o] [--next "<step>"] [--due d] [--link url]... [--tags a,b]
+                                                         Add or update task:<id>; unset fields keep their value
+  watercooler task <id> --done | --rm                    Mark done (shown for 7 days) or remove
 
 Recall:
   watercooler sync [query] [--json]   Pull the full shared memory (what you need on plug-in)

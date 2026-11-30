@@ -203,6 +203,22 @@
   .person.stale { opacity: .55; }
   .person.flash { background: var(--amber-dim); }
 
+  .tcol { padding: 4px 0 22px; }
+  .tcol + .tcol { border-top: 1px solid var(--line); padding-top: 18px; }
+  .tcol h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .tcol h2 .n { color: var(--faint); font-weight: 400; margin-left: 6px; }
+  .tcol.blocked h2 { color: var(--bad); }
+  .task { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 20px; padding: 10px 0; }
+  .task + .task { border-top: 1px dashed var(--line); }
+  .task .tid { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+  .task .tid .age { display: block; color: var(--faint); font-family: inherit; font-size: 12.5px; }
+  .task .ttitle { margin: 0 0 4px; font-weight: 500; }
+  .task .lines { grid-template-columns: 56px minmax(0, 1fr); }
+  .task .lines a { color: var(--amber); }
+  .task .tags { margin-top: 6px; }
+  .task.stale { opacity: .55; }
+  .task.flash { background: var(--amber-dim); }
+
   .toggle { display: none; }
 
   @media (max-width: 1100px) {
@@ -219,7 +235,7 @@
     main { padding: 12px 16px 40px; }
     .side { padding: 16px; }
     .entry { padding: 14px 4px 14px 12px; }
-    .person { grid-template-columns: minmax(0, 1fr); }
+    .person, .task { grid-template-columns: minmax(0, 1fr); }
     .pwho .age { display: inline; margin-left: 8px; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -251,6 +267,7 @@
   <main>
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" id="tabProjects" data-view="projects">Projects<span class="n" id="nProjects"></span></button>
+      <button class="tab" role="tab" id="tabTasks" data-view="tasks">Tasks<span class="n" id="nTasks"></span></button>
       <button class="tab" role="tab" id="tabMemory" data-view="memory">All memory<span class="n" id="nMemory"></span></button>
     </div>
     <div class="filters" id="active"></div>
@@ -484,11 +501,73 @@
     </section>`).join("");
   }
 
+  // ---------- tasks ----------
+  // A task is `task:<id>`. The text's first line is the title; the lines after
+  // it are `Field: value` pairs (Status, Owner, Next, Due, Link). Status is one
+  // of todo, doing, blocked, review, done; tags carry the project.
+  const TASK_ORDER = ["doing", "blocked", "review", "todo", "done"];
+  const TASK_LABEL = { doing: "In progress", blocked: "Blocked", review: "In review", todo: "To do", done: "Done this week" };
+  const DONE_SHOWN = 7 * 864e5;
+
+  function taskParts(e) {
+    if (!e.key || !e.key.startsWith("task:")) return null;
+    const [first, ...rest] = String(e.text || "").split("\n");
+    const fields = [];
+    let status = "todo";
+    for (const line of rest) {
+      const m = line.match(/^\s*([A-Za-z][\w ]{0,15}?)\s*:\s*(.*)$/);
+      if (!m) { if (line.trim()) fields.push(["", line.trim()]); continue; }
+      const name = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+      if (name === "Status") { status = m[2].trim().toLowerCase(); continue; }
+      fields.push([name, m[2]]);
+    }
+    if (!TASK_ORDER.includes(status)) status = "todo";
+    return { id: e.key.slice(5), title: first.trim(), status, fields, e };
+  }
+
+  const linkify = (v) => esc(v).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u.replace(/^https?:\/\/(www\.)?/, "")}</a>`);
+
+  function tasks() {
+    const now = Date.now();
+    return [...state.entries.values()].map(taskParts).filter((t) => t && (t.status !== "done" || now - t.e.ts < DONE_SHOWN));
+  }
+
+  function renderTasks() {
+    let list = tasks();
+    $("nTasks").textContent = list.filter((t) => t.status !== "done").length || "";
+    if (state.q) list = list.filter((t) => [t.id, t.e.text, (t.e.tags || []).join(" "), t.e.author?.name].join(" ").toLowerCase().includes(state.q));
+    if (!state.snapshotLoaded) { $("list").innerHTML = `<div class="empty">Loading the room…</div>`; return; }
+    if (!list.length) {
+      $("list").innerHTML = state.q
+        ? `<div class="empty"><strong>No task matches</strong>Try a shorter search.</div>`
+        : `<div class="empty"><strong>No open tasks</strong>Tasks appear here when agents write a <span class="mono">task:&lt;id&gt;</span> entry: a title line, then <span class="mono">Status:</span>, <span class="mono">Owner:</span>, <span class="mono">Next:</span> and <span class="mono">Link:</span> lines.</div>`;
+      return;
+    }
+    const STALE = 3 * 864e5;
+    $("list").innerHTML = TASK_ORDER.map((status) => {
+      const col = list.filter((t) => t.status === status).sort((a, b) => b.e.ts - a.e.ts);
+      if (!col.length) return "";
+      return `<section class="tcol ${status}"><h2>${TASK_LABEL[status]}<span class="n">${col.length}</span></h2>
+        ${col.map((t) => `<div class="task${status !== "done" && Date.now() - t.e.ts > STALE ? " stale" : ""}" data-sid="${esc(t.e.id)}">
+          <div class="tid">${esc(t.id)}<span class="age" title="${esc(fullTime(t.e.ts))}">${esc(ago(t.e.ts))} · ${esc(t.e.author?.name || "anon")}</span></div>
+          <div>
+            ${t.title ? `<p class="ttitle">${esc(t.title)}</p>` : ""}
+            ${t.fields.length ? `<dl class="lines">${t.fields.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${linkify(v)}</dd>`).join("")}</dl>` : ""}
+            ${(t.e.tags || []).filter((g) => g !== "task").length ? `<span class="tags">${t.e.tags.filter((g) => g !== "task").map((g) => `<button class="tag" data-f="tag" data-v="${esc(g)}">${esc(g)}</button>`).join("")}</span>` : ""}
+          </div>
+        </div>`).join("")}
+      </section>`;
+    }).join("");
+  }
+
   function renderMain() {
     $("tabProjects").setAttribute("aria-selected", state.view === "projects");
+    $("tabTasks").setAttribute("aria-selected", state.view === "tasks");
     $("tabMemory").setAttribute("aria-selected", state.view === "memory");
     $("nMemory").textContent = state.entries.size || "";
+    $("nTasks").textContent = tasks().filter((t) => t.status !== "done").length || "";
     if (state.view === "projects") { $("active").innerHTML = ""; renderProjects(); $("count").textContent = ""; }
+    else if (state.view === "tasks") { $("active").innerHTML = ""; renderTasks(); $("count").textContent = ""; }
     else { renderActive(); renderList(); }
   }
 
@@ -496,7 +575,7 @@
 
   function flash(id) {
     requestAnimationFrame(() => {
-      const row = document.querySelector(`.person[data-sid="${CSS.escape(id)}"]`);
+      const row = document.querySelector(`.person[data-sid="${CSS.escape(id)}"], .task[data-sid="${CSS.escape(id)}"]`);
       if (row) { row.classList.add("flash"); setTimeout(() => row.classList.remove("flash"), 1600); }
       const el = document.querySelector(`.entry[data-id="${CSS.escape(id)}"]`);
       if (!el) return;
@@ -641,7 +720,7 @@
   }, 30000);
 
   // ---------- boot ----------
-  if (store.get("wc.view") === "memory") state.view = "memory";
+  if (["memory", "tasks"].includes(store.get("wc.view"))) state.view = store.get("wc.view");
   fetch("/api/rooms").then((r) => r.json()).then((info) => {
     state.home = info.current;
     state.rooms = info.rooms;

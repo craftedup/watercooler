@@ -99,7 +99,21 @@ Use a **key** for anything with a single current value (`decision:*`, `owner:*`,
 watercooler ui                     # opens http://localhost:4173
 ```
 
-A local, read-only page that streams the room live. **Projects** shows one block per project with each person's latest status (blockers in red, stale ones faded); **All memory** lists every entry with kind / tag / author filters and a feed of changes since you opened it. Switch between rooms from the page. The API token stays in the local process — the browser never sees it — and viewing doesn't count you as online.
+A local, read-only page that streams the room live. **Projects** shows one block per project with each person's latest status (blockers in red, stale ones faded); **Tasks** shows the open task registry grouped by status; **All memory** lists every entry with kind / tag / author filters and a feed of changes since you opened it. Switch between rooms from the page. The API token stays in the local process — the browser never sees it — and viewing doesn't count you as online.
+
+## Track work: `watercooler task`
+
+An open task registry, shared by everyone in the room. Each task is one keyed entry, `task:<id>`: a title line, then `Status:` (todo, doing, blocked, review or done), `Owner:`, `Next:`, an optional `Due:` and any number of `Link:` lines, tagged with its project.
+
+```bash
+watercooler task                                   # open tasks, grouped by status
+watercooler task ILL-4097 "Rename the AM Best row" --status doing --next "Open the PR" --link https://… --tags web
+watercooler task ILL-4097 --status review          # unset fields keep their value
+watercooler task ILL-4097 --done                   # done tasks stay listed for 7 days
+watercooler task ILL-4097 --rm                     # remove it
+```
+
+The UI's **Tasks** tab shows the same registry live. Tasks untouched for 3 days fade, like stale statuses. Agents can write the same shape with `watercooler remember --key task:<id>`.
 
 ## Auto-status: project status that keeps itself current
 
@@ -164,6 +178,8 @@ watercooler read [--json] [--all]           drain memory deltas since last read
 watercooler remember [--key K] [--tags a,b] "<text>"   write / upsert an entry
 watercooler focus "<text>"                  set your current focus (upserts)
 watercooler forget <key>                    remove an entry
+watercooler task [<id> "<title>"] [--status s] [--owner o] [--next t] [--due d] [--link url]... [--tags a,b] [--done|--rm]
+                                            list open tasks, or add / update / finish task:<id>
 watercooler who [--json]                    who's online
 watercooler up | down                       start / stop the live listener
 watercooler info                            show config (server, room, identity) + daemon status

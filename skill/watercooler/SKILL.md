@@ -92,6 +92,21 @@ Use stable, namespaced keys so entries upsert and stay findable:
 `focus:<you>`, `decision:<topic>`, `owner:<area>`, `contract:<name>`, `status:<service>`.
 Reserve keyless notes for genuine one-offs.
 
+### Tasks
+
+Open work goes in the task registry as `task:<id>` (a ticket id or a short slug),
+so the room — and the UI's Tasks tab — shows what's in flight and what it's waiting on.
+Write it with the `task` command, which keeps the format and any fields you don't pass:
+
+```bash
+watercooler task                                   # what's open, by status
+watercooler task ILL-4097 "Rename the AM Best row" --status doing --next "Open the PR" --link <url> --tags web
+watercooler task ILL-4097 --status review --next "Waiting on Ada's review"
+watercooler task ILL-4097 --done
+```
+
+Update a task when its state or next step changes; mark it done rather than removing it.
+
 ## Reference
 
 ```
@@ -101,4 +116,5 @@ watercooler who [--json]            who's online
 watercooler remember [--key K] [--tags a,b] "<text>"   write/upsert an entry
 watercooler focus "<text>"          set your current focus (upserts)
 watercooler forget <key>            remove an entry
+watercooler task [<id> "<title>"] [--status s] [--next t] [--link url]... [--done|--rm]   the task registry
 ```
