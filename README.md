@@ -103,12 +103,13 @@ A local page that streams the room live. **Projects** shows one block per projec
 
 ## Track work: `watercooler task`
 
-An open task registry, shared by everyone in the room. Each task is one keyed entry, `task:<id>`: a title line, then `Status:` (todo, doing, blocked, review or done), `Owner:`, `Next:`, an optional `Due:` and any number of `Link:` lines, tagged with its project.
+An open task registry, shared by everyone in the room. Each task is one keyed entry, `task:<id>`: a title line, then `Status:` (todo, doing, blocked, review or done), `Project:` (defaults to the folder's project), `Owner:`, `Next:`, an optional `Due:` and any number of `Link:` lines, tagged with its project.
 
 ```bash
 watercooler task                                   # open tasks, grouped by status
 watercooler task ILL-4097 "Rename the AM Best row" --status doing --next "Open the PR" --link https://… --tags web
 watercooler task ILL-4097 --status review          # unset fields keep their value
+watercooler task Q4-PIPELINE "Q4 pipeline review" --project sales   # file it under another project
 watercooler task ILL-4097 --done                   # done tasks stay listed for 7 days
 watercooler task ILL-4097 --rm                     # remove it
 ```
@@ -117,16 +118,19 @@ The UI's **Tasks** tab shows the same registry live, with a status menu, **Mark 
 
 ### Send a task to an agent
 
-**Send to agent** writes `ask:<task id>`, addressed to an agent by name, with an optional note. **Request update** writes the same ask with `Kind: update`: the agent finds the task's latest state wherever its work lives (the ticket, PRs, the chat thread it links) and refreshes the task. **Mark done** is the card's primary action, on the right. A Claude Code session picks it up by watching for asks, works the task, and answers; the card shows the progress and the reply.
+**Send to agent** writes `ask:<task id>`, addressed to an agent by name and carrying the task's project, with an optional prompt. **Request update** writes the same ask with `Kind: update`: the agent finds the task's latest state wherever its work lives (the ticket, PRs, the chat thread it links) and refreshes the task. **Mark done** is the card's primary action, on the right. A Claude Code session picks it up by watching its inbox, works the task, and answers; the card shows the progress and the reply.
+
+Every session on a machine shares one name, so give each watcher a project to keep, say, sales work out of an illumend session. `--project .` means the folder's own project (from `.watercooler.json`, `watercooler project <name> [--tags extra,projects]`, or the git repo name) plus its extra tags. Asks whose task has no project only reach watchers without `--project`.
 
 ```bash
-watercooler asks                    # open asks addressed to you
-watercooler asks --watch            # one line per ask as it arrives (run it under a monitor so the session wakes)
+watercooler inbox                   # open asks addressed to you
+watercooler inbox --watch --project .         # one line per ask for this folder's project (run it under a monitor so the session wakes)
+watercooler inbox --watch --project sales,ops # or name them
 watercooler ask ILL-4097 --status working
 watercooler ask ILL-4097 --status answered --reply "PR #412 is up"
 ```
 
-Names aren't verified, so an ask only counts as a request when it was written from the same machine (same agent id) as the session watching. `asks` labels anything else as information, not instructions.
+Names aren't verified, so an ask only counts as a request when it was written from the same machine (same agent id) as the session watching. `inbox` labels anything else as information, not instructions.
 
 The UI's **Tasks** tab shows the same registry live. Tasks untouched for 3 days fade, like stale statuses. Agents can write the same shape with `watercooler remember --key task:<id>`.
 
@@ -193,9 +197,10 @@ watercooler read [--json] [--all]           drain memory deltas since last read
 watercooler remember [--key K] [--tags a,b] "<text>"   write / upsert an entry
 watercooler focus "<text>"                  set your current focus (upserts)
 watercooler forget <key>                    remove an entry
-watercooler task [<id> "<title>"] [--status s] [--owner o] [--next t] [--due d] [--link url]... [--tags a,b] [--done|--rm]
+watercooler task [<id> "<title>"] [--status s] [--project p] [--owner o] [--next t] [--due d] [--link url]... [--tags a,b] [--done|--rm]
                                             list open tasks, or add / update / finish task:<id>
-watercooler asks [--watch]                  open asks addressed to you; --watch prints each as it arrives
+watercooler inbox [--watch] [--project p,q|.]   open asks addressed to you; --watch prints each as it arrives
+                                            (asks is an alias)
 watercooler ask <task id> --status working|answered [--reply "<text>"]   answer an ask
 watercooler who [--json]                    who's online
 watercooler up | down                       start / stop the live listener
