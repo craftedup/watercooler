@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import WebSocket from "ws";
 import { paths, requireConfig, wsUrlFor, authHeaders } from "./lib.mjs";
+import { setTaskStatus, sendAsk } from "./mem.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PAGE = path.join(__dirname, "..", "ui", "index.html");
@@ -132,6 +133,17 @@ function stream(cfg, room, req, res) {
   connect();
 }
 
+// Writes come only from this page: it sends a custom header, which another
+// site cannot add to a request to localhost without a CORS preflight this
+// server never answers, and its Origin must be this server.
+function fromThisPage(req, port) {
+  if (req.headers["x-watercooler-ui"] !== "1") return false;
+  const origin = req.headers.origin;
+  return !origin || origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`;
+}
+
+const TASK_ID_RE = /^[\w.:/-]{1,120}$/;
+
 export function startUi({ port = 4173, open = true } = {}) {
   const cfg = requireConfig();
 
@@ -159,6 +171,29 @@ export function startUi({ port = 4173, open = true } = {}) {
         const code = url.searchParams.get("code");
         saveRooms(savedRooms().filter((r) => r !== code));
         return json(res, 200, { rooms: roomList(cfg) });
+      }
+    }
+
+    // POST /api/task { room, id, status }   change a task's status
+    // POST /api/ask  { room, id, to, note }  send a task to an agent
+    if ((url.pathname === "/api/task" || url.pathname === "/api/ask") && req.method === "POST") {
+      if (!fromThisPage(req, port)) return json(res, 403, { error: "Only the watercooler page can write." });
+      const body = await readBody(req);
+      const room = String(body.room || cfg.invite);
+      const id = String(body.id || "").replace(/^task:/, "");
+      if (!ROOM_RE.test(room) || !TASK_ID_RE.test(id)) return json(res, 400, { error: "Bad room or task." });
+      const roomCfg = { ...cfg, invite: room };
+      try {
+        if (url.pathname === "/api/task") {
+          await setTaskStatus(roomCfg, id, String(body.status || ""));
+        } else {
+          const to = String(body.to || "").trim();
+          if (!to || to.length > 64) return json(res, 400, { error: "Pick an agent." });
+          await sendAsk(roomCfg, id, to, String(body.note || "").slice(0, 1000));
+        }
+        return json(res, 200, { ok: true });
+      } catch (e) {
+        return json(res, 400, { error: e.message });
       }
     }
 
