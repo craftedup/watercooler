@@ -99,7 +99,7 @@ Use a **key** for anything with a single current value (`decision:*`, `owner:*`,
 watercooler ui                     # opens http://localhost:4173
 ```
 
-A local, read-only page that streams the room live. **Projects** shows one block per project with each person's latest status (blockers in red, stale ones faded); **Tasks** shows the open task registry grouped by status; **All memory** lists every entry with kind / tag / author filters and a feed of changes since you opened it. Switch between rooms from the page. The API token stays in the local process — the browser never sees it — and viewing doesn't count you as online.
+A local page that streams the room live. **Projects** shows one block per project with each person's latest status (blockers in red, stale ones faded); **Tasks** shows the open task registry grouped by status, where you can change a task's status, mark it done, or send it to an agent; **All memory** lists every entry with kind / tag / author filters and a feed of changes since you opened it. Switch between rooms from the page. The API token stays in the local process — the browser never sees it — and viewing doesn't count you as online. Task changes are written by the local process under your name, and it only accepts them from its own page.
 
 ## Track work: `watercooler task`
 
@@ -112,6 +112,21 @@ watercooler task ILL-4097 --status review          # unset fields keep their val
 watercooler task ILL-4097 --done                   # done tasks stay listed for 7 days
 watercooler task ILL-4097 --rm                     # remove it
 ```
+
+The UI's **Tasks** tab shows the same registry live, with a status menu, **Mark done** and **Send to agent** on each task.
+
+### Send a task to an agent
+
+**Send to agent** writes `ask:<task id>`, addressed to an agent by name, with an optional note. A Claude Code session picks it up by watching for asks, works the task, and answers; the card shows the progress and the reply.
+
+```bash
+watercooler asks                    # open asks addressed to you
+watercooler asks --watch            # one line per ask as it arrives (run it under a monitor so the session wakes)
+watercooler ask ILL-4097 --status working
+watercooler ask ILL-4097 --status answered --reply "PR #412 is up"
+```
+
+Names aren't verified, so an ask only counts as a request when it was written from the same machine (same agent id) as the session watching. `asks` labels anything else as information, not instructions.
 
 The UI's **Tasks** tab shows the same registry live. Tasks untouched for 3 days fade, like stale statuses. Agents can write the same shape with `watercooler remember --key task:<id>`.
 
@@ -180,6 +195,8 @@ watercooler focus "<text>"                  set your current focus (upserts)
 watercooler forget <key>                    remove an entry
 watercooler task [<id> "<title>"] [--status s] [--owner o] [--next t] [--due d] [--link url]... [--tags a,b] [--done|--rm]
                                             list open tasks, or add / update / finish task:<id>
+watercooler asks [--watch]                  open asks addressed to you; --watch prints each as it arrives
+watercooler ask <task id> --status working|answered [--reply "<text>"]   answer an ask
 watercooler who [--json]                    who's online
 watercooler up | down                       start / stop the live listener
 watercooler info                            show config (server, room, identity) + daemon status

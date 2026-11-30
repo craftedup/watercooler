@@ -217,6 +217,19 @@
   .task .lines a { color: var(--amber); }
   .task .tags { margin-top: 6px; }
   .task.stale { opacity: .55; }
+  .tact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+  .tact select, .tact button, .tsend input, .tsend select, .tsend button {
+    background: var(--raise); border: 1px solid var(--line); border-radius: 6px; color: var(--text);
+    padding: 3px 9px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .tact button:hover, .tsend button:hover { border-color: var(--amber); color: var(--amber); }
+  .tact button:disabled { opacity: .5; cursor: wait; }
+  .tsend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .tsend input { flex: 1; min-width: 180px; cursor: text; }
+  .task .ask { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); }
+  .task .ask strong { color: var(--text); font-weight: 500; }
+  .task .ask .reply { display: block; color: var(--text); white-space: pre-wrap; margin-top: 2px; }
+  .task .terr { color: var(--bad); font-size: 13px; margin: 6px 0 0; }
   .task.flash { background: var(--amber-dim); }
 
   .toggle { display: none; }
@@ -305,6 +318,7 @@
     gone: new Set(), fresh: new Set(), open: new Set(),
     filter: { kind: null, tag: null, author: null }, q: "",
     es: null, snapshotLoaded: false, view: "projects",
+    me: null, sendOpen: new Set(), busy: new Set(), taskErr: new Map(),
   };
 
   const store = {
@@ -532,6 +546,67 @@
     return [...state.entries.values()].map(taskParts).filter((t) => t && (t.status !== "done" || now - t.e.ts < DONE_SHOWN));
   }
 
+  // An ask is `ask:<task id>`: the task sent to an agent, with its progress.
+  function askOf(id) {
+    for (const e of state.entries.values()) if (e.key === `ask:${id}`) return { e, ...parseAskText(e.text) };
+    return null;
+  }
+  function parseAskText(text) {
+    const f = {};
+    for (const line of String(text || "").split("\n").slice(1)) {
+      const m = line.match(/^\s*([A-Za-z]+)\s*:\s*(.*)$/);
+      if (m) f[m[1].toLowerCase()] = m[2];
+    }
+    return f;
+  }
+  function askHtml(id) {
+    const a = askOf(id);
+    if (!a) return "";
+    const status = { open: "sent, waiting for the agent", working: "agent is working on it", answered: "answered" }[a.status] || a.status || "sent";
+    return `<p class="ask">Sent to <strong>${esc(a.to || "?")}</strong> · ${esc(status)} · ${esc(ago(a.e.ts))}${a.reply ? `<span class="reply">${linkify(a.reply)}</span>` : ""}</p>`;
+  }
+  function agentNames() {
+    const names = new Set(state.me ? [state.me] : []);
+    for (const a of state.agents) if (a.name && !a.ephemeral) names.add(a.name);
+    return [...names];
+  }
+  function taskActions(t) {
+    const id = esc(t.id);
+    const busy = state.busy.has(t.id);
+    const err = state.taskErr.get(t.id);
+    const send = state.sendOpen.has(t.id)
+      ? `<form class="tsend" data-tsendform="${id}">
+          <select name="to" aria-label="Agent">${agentNames().map((n) => `<option${n === state.me ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>
+          <input name="note" placeholder="Note for the agent (optional)" maxlength="1000" aria-label="Note for the agent">
+          <button type="submit">Send</button>
+          <button type="button" data-tsend="${id}">Cancel</button>
+        </form>`
+      : "";
+    return `<div class="tact">
+        <select data-tstatus="${id}" aria-label="Status of ${id}"${busy ? " disabled" : ""}>${TASK_ORDER.map((s) => `<option value="${s}"${s === t.status ? " selected" : ""}>${esc(TASK_LABEL[s].replace(" this week", ""))}</option>`).join("")}</select>
+        ${t.status !== "done" ? `<button data-tdone="${id}"${busy ? " disabled" : ""}>Mark done</button>` : ""}
+        <button data-tsend="${id}"${busy ? " disabled" : ""}>Send to agent</button>
+      </div>${send}${err ? `<p class="terr">${esc(err)}</p>` : ""}`;
+  }
+  async function writeApi(path, id, body) {
+    state.busy.add(id); state.taskErr.delete(id); renderMain();
+    try {
+      const r = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Watercooler-UI": "1" },
+        body: JSON.stringify({ room: state.room, id, ...body }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `The local server answered ${r.status}.`);
+      return true;
+    } catch (e) {
+      state.taskErr.set(id, `Couldn't save: ${e.message}`);
+      return false;
+    } finally {
+      state.busy.delete(id); renderMain();
+    }
+  }
+
   function renderTasks() {
     let list = tasks();
     $("nTasks").textContent = list.filter((t) => t.status !== "done").length || "";
@@ -554,6 +629,8 @@
             ${t.title ? `<p class="ttitle">${esc(t.title)}</p>` : ""}
             ${t.fields.length ? `<dl class="lines">${t.fields.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${linkify(v)}</dd>`).join("")}</dl>` : ""}
             ${(t.e.tags || []).filter((g) => g !== "task").length ? `<span class="tags">${t.e.tags.filter((g) => g !== "task").map((g) => `<button class="tag" data-f="tag" data-v="${esc(g)}">${esc(g)}</button>`).join("")}</span>` : ""}
+            ${askHtml(t.id)}
+            ${taskActions(t)}
           </div>
         </div>`).join("")}
       </section>`;
@@ -653,6 +730,14 @@
     if (plain) { plain.closest(".person").classList.add("open"); return; }
     const t = ev.target.closest("button");
     if (!t) return;
+    if (t.dataset.tdone) return writeApi("/api/task", t.dataset.tdone, { status: "done" });
+    if (t.dataset.tsend) {
+      const id = t.dataset.tsend;
+      state.sendOpen.has(id) ? state.sendOpen.delete(id) : state.sendOpen.add(id);
+      renderMain();
+      if (state.sendOpen.has(id)) document.querySelector(`.tsend[data-tsendform="${CSS.escape(id)}"] input`)?.focus();
+      return;
+    }
     if (t.dataset.view) { state.view = t.dataset.view; store.set("wc.view", state.view); return renderAll(); }
     if (t.dataset.proj) { state.view = "memory"; state.filter = { kind: null, tag: t.dataset.proj, author: null }; return renderAll(); }
     if (t.dataset.f) { if (state.view !== "memory") { state.view = "memory"; state.filter = { kind: null, tag: null, author: null }; } return setFilter(t.dataset.f, t.dataset.v); }
@@ -685,6 +770,18 @@
   });
 
   $("roomSelect").addEventListener("change", (e) => connect(e.target.value));
+  document.addEventListener("change", (ev) => {
+    const sel = ev.target.closest("select[data-tstatus]");
+    if (sel) writeApi("/api/task", sel.dataset.tstatus, { status: sel.value });
+  });
+  document.addEventListener("submit", async (ev) => {
+    const form = ev.target.closest("form[data-tsendform]");
+    if (!form) return;
+    ev.preventDefault();
+    const id = form.dataset.tsendform;
+    const ok = await writeApi("/api/ask", id, { to: form.to.value, note: form.note.value.trim() });
+    if (ok) { state.sendOpen.delete(id); renderMain(); }
+  });
   $("railToggle").addEventListener("click", () => {
     const r = $("rail"); r.classList.toggle("show");
     $("railToggle").setAttribute("aria-expanded", r.classList.contains("show"));
@@ -723,6 +820,7 @@
   if (["memory", "tasks"].includes(store.get("wc.view"))) state.view = store.get("wc.view");
   fetch("/api/rooms").then((r) => r.json()).then((info) => {
     state.home = info.current;
+    state.me = info.me;
     state.rooms = info.rooms;
     const last = store.get("wc.room");
     connect(last && info.rooms.includes(last) ? last : info.current);
