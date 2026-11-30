@@ -189,7 +189,7 @@ export function startUi({ port = 4173, open = true } = {}) {
         } else {
           const to = String(body.to || "").trim();
           if (!to || to.length > 64) return json(res, 400, { error: "Pick an agent." });
-          await sendAsk(roomCfg, id, to, String(body.note || "").slice(0, 1000), String(body.kind || "work"));
+          await sendAsk(roomCfg, id, to, String(body.note || "").slice(0, 4000), String(body.kind || "work"));
         }
         return json(res, 200, { ok: true });
       } catch (e) {

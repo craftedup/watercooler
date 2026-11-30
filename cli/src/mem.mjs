@@ -97,6 +97,8 @@ export async function sendAsk(cfg, id, to, note = "", kind = "work") {
   if (!task) throw new Error(`no task "${taskKey(id)}"`);
   const title = parseTask(task.text).title;
   const verb = kind === "update" ? "Get the latest on" : "Work on";
+  // Fields are one per line, so a multi-line prompt is stored with escaped newlines.
+  note = String(note || "").trim().replace(/\r?\n/g, "\\n");
   const ask = {
     title: `${verb} ${taskKey(id)}${title ? `: ${title}` : ""}`,
     fields: { Kind: kind, To: to, From: cfg.name, Status: "open", ...(note ? { Note: note } : {}) },
