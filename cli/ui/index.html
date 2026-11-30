@@ -218,14 +218,17 @@
   .task .tags { margin-top: 6px; }
   .task.stale { opacity: .55; }
   .tact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-  .tact select, .tact button, .tsend input, .tsend select, .tsend button {
+  .tact select, .tact button, .tsend textarea, .tsend select, .tsend button {
     background: var(--raise); border: 1px solid var(--line); border-radius: 6px; color: var(--text);
     padding: 3px 9px; font: inherit; font-size: 13px; cursor: pointer;
   }
   .tact button:hover, .tsend button:hover { border-color: var(--amber); color: var(--amber); }
   .tact button:disabled { opacity: .5; cursor: wait; }
+  .tact .primary { margin-left: auto; background: var(--amber); border-color: var(--amber); color: var(--bg, #141210); font-weight: 600; }
+  .tact .primary:hover { color: var(--bg, #141210); filter: brightness(1.08); }
   .tsend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .tsend input { flex: 1; min-width: 180px; cursor: text; }
+  .tsend textarea { flex: 1 1 100%; min-height: 64px; resize: vertical; cursor: text; line-height: 1.4; padding: 6px 9px; }
+  .tsend .hint { margin-left: auto; align-self: center; font-size: 12px; color: var(--muted); }
   .task .ask { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); }
   .task .ask strong { color: var(--text); font-weight: 500; }
   .task .ask .reply { display: block; color: var(--text); white-space: pre-wrap; margin-top: 2px; }
@@ -562,8 +565,11 @@
   function askHtml(id) {
     const a = askOf(id);
     if (!a) return "";
-    const status = { open: "sent, waiting for the agent", working: "agent is working on it", answered: "answered" }[a.status] || a.status || "sent";
-    return `<p class="ask">Sent to <strong>${esc(a.to || "?")}</strong> · ${esc(status)} · ${esc(ago(a.e.ts))}${a.reply ? `<span class="reply">${linkify(a.reply)}</span>` : ""}</p>`;
+    const update = a.kind === "update";
+    const status = (update
+      ? { open: "waiting for the agent", working: "agent is checking", answered: "updated" }
+      : { open: "sent, waiting for the agent", working: "agent is working on it", answered: "answered" })[a.status] || a.status || "sent";
+    return `<p class="ask">${update ? "Update requested from" : "Sent to"} <strong>${esc(a.to || "?")}</strong> · ${esc(status)} · ${esc(ago(a.e.ts))}${a.reply ? `<span class="reply">${linkify(a.reply)}</span>` : ""}</p>`;
   }
   function agentNames() {
     const names = new Set(state.me ? [state.me] : []);
@@ -576,17 +582,23 @@
     const err = state.taskErr.get(t.id);
     const send = state.sendOpen.has(t.id)
       ? `<form class="tsend" data-tsendform="${id}">
+          <textarea name="note" rows="3" maxlength="4000" placeholder="Prompt for the agent (optional): what to focus on, constraints, where to look…" aria-label="Prompt for the agent (optional)"></textarea>
           <select name="to" aria-label="Agent">${agentNames().map((n) => `<option${n === state.me ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>
-          <input name="note" placeholder="Note for the agent (optional)" maxlength="1000" aria-label="Note for the agent">
           <button type="submit">Send</button>
           <button type="button" data-tsend="${id}">Cancel</button>
+          <span class="hint">⌘/Ctrl+Enter to send</span>
         </form>`
       : "";
     return `<div class="tact">
         <select data-tstatus="${id}" aria-label="Status of ${id}"${busy ? " disabled" : ""}>${TASK_ORDER.map((s) => `<option value="${s}"${s === t.status ? " selected" : ""}>${esc(TASK_LABEL[s].replace(" this week", ""))}</option>`).join("")}</select>
-        ${t.status !== "done" ? `<button data-tdone="${id}"${busy ? " disabled" : ""}>Mark done</button>` : ""}
         <button data-tsend="${id}"${busy ? " disabled" : ""}>Send to agent</button>
+        <button data-tupdate="${id}"${busy ? " disabled" : ""} title="Ask ${esc(updateTarget(t.id))} to find the latest on this task and refresh it">Request update</button>
+        ${t.status !== "done" ? `<button class="primary" data-tdone="${id}"${busy ? " disabled" : ""}>Mark done</button>` : ""}
       </div>${send}${err ? `<p class="terr">${esc(err)}</p>` : ""}`;
+  }
+  // An update request goes to whoever was last asked about the task, else you.
+  function updateTarget(id) {
+    return askOf(id)?.to || state.me || "";
   }
   async function writeApi(path, id, body) {
     state.busy.add(id); state.taskErr.delete(id); renderMain();
@@ -731,11 +743,12 @@
     const t = ev.target.closest("button");
     if (!t) return;
     if (t.dataset.tdone) return writeApi("/api/task", t.dataset.tdone, { status: "done" });
+    if (t.dataset.tupdate) return writeApi("/api/ask", t.dataset.tupdate, { to: updateTarget(t.dataset.tupdate), kind: "update" });
     if (t.dataset.tsend) {
       const id = t.dataset.tsend;
       state.sendOpen.has(id) ? state.sendOpen.delete(id) : state.sendOpen.add(id);
       renderMain();
-      if (state.sendOpen.has(id)) document.querySelector(`.tsend[data-tsendform="${CSS.escape(id)}"] input`)?.focus();
+      if (state.sendOpen.has(id)) document.querySelector(`.tsend[data-tsendform="${CSS.escape(id)}"] textarea`)?.focus();
       return;
     }
     if (t.dataset.view) { state.view = t.dataset.view; store.set("wc.view", state.view); return renderAll(); }
@@ -766,6 +779,7 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "/" && document.activeElement !== $("q") && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("q").focus(); }
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target.closest?.("form[data-tsendform] textarea")) { e.preventDefault(); e.target.form.requestSubmit(); return; }
     if (e.key === "Escape" && document.activeElement === $("q")) { $("q").value = ""; state.q = ""; renderAll(); $("q").blur(); }
   });
 
@@ -779,7 +793,7 @@
     if (!form) return;
     ev.preventDefault();
     const id = form.dataset.tsendform;
-    const ok = await writeApi("/api/ask", id, { to: form.to.value, note: form.note.value.trim() });
+    const ok = await writeApi("/api/ask", id, { to: form.to.value, note: form.note.value.trim(), kind: "work" });
     if (ok) { state.sendOpen.delete(id); renderMain(); }
   });
   $("railToggle").addEventListener("click", () => {

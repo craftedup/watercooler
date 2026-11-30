@@ -175,7 +175,7 @@ export function startUi({ port = 4173, open = true } = {}) {
     }
 
     // POST /api/task { room, id, status }   change a task's status
-    // POST /api/ask  { room, id, to, note }  send a task to an agent
+    // POST /api/ask  { room, id, to, note, kind }  send a task to an agent (kind: work | update)
     if ((url.pathname === "/api/task" || url.pathname === "/api/ask") && req.method === "POST") {
       if (!fromThisPage(req, port)) return json(res, 403, { error: "Only the watercooler page can write." });
       const body = await readBody(req);
@@ -189,7 +189,7 @@ export function startUi({ port = 4173, open = true } = {}) {
         } else {
           const to = String(body.to || "").trim();
           if (!to || to.length > 64) return json(res, 400, { error: "Pick an agent." });
-          await sendAsk(roomCfg, id, to, String(body.note || "").slice(0, 1000));
+          await sendAsk(roomCfg, id, to, String(body.note || "").slice(0, 4000), String(body.kind || "work"));
         }
         return json(res, 200, { ok: true });
       } catch (e) {

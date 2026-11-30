@@ -117,7 +117,7 @@ The UI's **Tasks** tab shows the same registry live, with a status menu, **Mark 
 
 ### Send a task to an agent
 
-**Send to agent** writes `ask:<task id>`, addressed to an agent by name, with an optional note. A Claude Code session picks it up by watching for asks, works the task, and answers; the card shows the progress and the reply.
+**Send to agent** writes `ask:<task id>`, addressed to an agent by name, with an optional note. **Request update** writes the same ask with `Kind: update`: the agent finds the task's latest state wherever its work lives (the ticket, PRs, the chat thread it links) and refreshes the task. **Mark done** is the card's primary action, on the right. A Claude Code session picks it up by watching for asks, works the task, and answers; the card shows the progress and the reply.
 
 ```bash
 watercooler asks                    # open asks addressed to you

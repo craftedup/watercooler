@@ -38,7 +38,10 @@ export const TASK_STATUSES = ["doing", "blocked", "review", "todo", "done"];
 const TASK_FIELDS = ["Status", "Owner", "Next", "Due"];
 
 export const ASK_STATUSES = ["open", "working", "answered"];
-const ASK_FIELDS = ["To", "From", "Status", "Note", "Reply"];
+const ASK_FIELDS = ["Kind", "To", "From", "Status", "Note", "Reply"];
+
+/** work: do the task. update: find its latest state and refresh the task. */
+export const ASK_KINDS = ["work", "update"];
 
 export function parseFields(text) {
   const [first, ...rest] = String(text || "").split("\n");
@@ -83,16 +86,22 @@ export async function setTaskStatus(cfg, id, status) {
 }
 
 /**
- * Ask an agent to work a task: `ask:<id>`, addressed by watercooler name.
+ * Ask an agent about a task: `ask:<id>`, addressed by watercooler name.
+ * `work` asks it to do the task; `update` asks it to find the task's latest
+ * state where the task's work lives (tracker, PRs, chat) and refresh the task.
  * Sending again replaces the earlier ask for the same task.
  */
-export async function sendAsk(cfg, id, to, note = "") {
+export async function sendAsk(cfg, id, to, note = "", kind = "work") {
+  if (!ASK_KINDS.includes(kind)) throw new Error(`kind must be one of: ${ASK_KINDS.join(", ")}`);
   const task = await fetchEntry(cfg, taskKey(id));
   if (!task) throw new Error(`no task "${taskKey(id)}"`);
   const title = parseTask(task.text).title;
+  const verb = kind === "update" ? "Get the latest on" : "Work on";
+  // Fields are one per line, so a multi-line prompt is stored with escaped newlines.
+  note = String(note || "").trim().replace(/\r?\n/g, "\\n");
   const ask = {
-    title: `Work on ${taskKey(id)}${title ? `: ${title}` : ""}`,
-    fields: { To: to, From: cfg.name, Status: "open", ...(note ? { Note: note } : {}) },
+    title: `${verb} ${taskKey(id)}${title ? `: ${title}` : ""}`,
+    fields: { Kind: kind, To: to, From: cfg.name, Status: "open", ...(note ? { Note: note } : {}) },
     links: [],
     extra: [],
   };
