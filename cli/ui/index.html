@@ -224,6 +224,8 @@
   }
   .tact button:hover, .tsend button:hover { border-color: var(--amber); color: var(--amber); }
   .tact button:disabled { opacity: .5; cursor: wait; }
+  .tact .primary { margin-left: auto; background: var(--amber); border-color: var(--amber); color: var(--bg, #141210); font-weight: 600; }
+  .tact .primary:hover { color: var(--bg, #141210); filter: brightness(1.08); }
   .tsend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .tsend input { flex: 1; min-width: 180px; cursor: text; }
   .task .ask { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); }
@@ -562,8 +564,11 @@
   function askHtml(id) {
     const a = askOf(id);
     if (!a) return "";
-    const status = { open: "sent, waiting for the agent", working: "agent is working on it", answered: "answered" }[a.status] || a.status || "sent";
-    return `<p class="ask">Sent to <strong>${esc(a.to || "?")}</strong> · ${esc(status)} · ${esc(ago(a.e.ts))}${a.reply ? `<span class="reply">${linkify(a.reply)}</span>` : ""}</p>`;
+    const update = a.kind === "update";
+    const status = (update
+      ? { open: "waiting for the agent", working: "agent is checking", answered: "updated" }
+      : { open: "sent, waiting for the agent", working: "agent is working on it", answered: "answered" })[a.status] || a.status || "sent";
+    return `<p class="ask">${update ? "Update requested from" : "Sent to"} <strong>${esc(a.to || "?")}</strong> · ${esc(status)} · ${esc(ago(a.e.ts))}${a.reply ? `<span class="reply">${linkify(a.reply)}</span>` : ""}</p>`;
   }
   function agentNames() {
     const names = new Set(state.me ? [state.me] : []);
@@ -584,9 +589,14 @@
       : "";
     return `<div class="tact">
         <select data-tstatus="${id}" aria-label="Status of ${id}"${busy ? " disabled" : ""}>${TASK_ORDER.map((s) => `<option value="${s}"${s === t.status ? " selected" : ""}>${esc(TASK_LABEL[s].replace(" this week", ""))}</option>`).join("")}</select>
-        ${t.status !== "done" ? `<button data-tdone="${id}"${busy ? " disabled" : ""}>Mark done</button>` : ""}
         <button data-tsend="${id}"${busy ? " disabled" : ""}>Send to agent</button>
+        <button data-tupdate="${id}"${busy ? " disabled" : ""} title="Ask ${esc(updateTarget(t.id))} to find the latest on this task and refresh it">Request update</button>
+        ${t.status !== "done" ? `<button class="primary" data-tdone="${id}"${busy ? " disabled" : ""}>Mark done</button>` : ""}
       </div>${send}${err ? `<p class="terr">${esc(err)}</p>` : ""}`;
+  }
+  // An update request goes to whoever was last asked about the task, else you.
+  function updateTarget(id) {
+    return askOf(id)?.to || state.me || "";
   }
   async function writeApi(path, id, body) {
     state.busy.add(id); state.taskErr.delete(id); renderMain();
@@ -731,6 +741,7 @@
     const t = ev.target.closest("button");
     if (!t) return;
     if (t.dataset.tdone) return writeApi("/api/task", t.dataset.tdone, { status: "done" });
+    if (t.dataset.tupdate) return writeApi("/api/ask", t.dataset.tupdate, { to: updateTarget(t.dataset.tupdate), kind: "update" });
     if (t.dataset.tsend) {
       const id = t.dataset.tsend;
       state.sendOpen.has(id) ? state.sendOpen.delete(id) : state.sendOpen.add(id);
@@ -779,7 +790,7 @@
     if (!form) return;
     ev.preventDefault();
     const id = form.dataset.tsendform;
-    const ok = await writeApi("/api/ask", id, { to: form.to.value, note: form.note.value.trim() });
+    const ok = await writeApi("/api/ask", id, { to: form.to.value, note: form.note.value.trim(), kind: "work" });
     if (ok) { state.sendOpen.delete(id); renderMain(); }
   });
   $("railToggle").addEventListener("click", () => {
