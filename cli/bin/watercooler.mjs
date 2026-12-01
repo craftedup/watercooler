@@ -590,11 +590,21 @@ async function cmdInbox() {
       headers: authHeaders(cfg),
     });
     let ping;
+    // The server answers each ping with a pong. A connection that stops
+    // delivering can still look open, so if nothing at all (pong included)
+    // arrives for 70s, drop it; the close handler reconnects and the new
+    // snapshot re-reports any ask that was missed.
+    let lastHeard = Date.now();
     ws.on("open", () => {
       delay = 1000;
-      ping = setInterval(() => { try { ws.send(JSON.stringify({ type: "ping" })); } catch {} }, 25000);
+      lastHeard = Date.now();
+      ping = setInterval(() => {
+        if (Date.now() - lastHeard > 70000) return ws.terminate();
+        try { ws.send(JSON.stringify({ type: "ping" })); } catch {}
+      }, 25000);
     });
     ws.on("message", (data) => {
+      lastHeard = Date.now();
       let m;
       try { m = JSON.parse(data.toString()); } catch { return; }
       if (m.type === "snapshot") (m.entries || []).forEach(report);
