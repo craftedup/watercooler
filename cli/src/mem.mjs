@@ -111,7 +111,9 @@ export async function sendAsk(cfg, id, to, note = "", kind = "work") {
     links: [],
     extra: [],
   };
-  return postMem(cfg, { op: "set", key: askKey(id), text: formatAsk(ask), tags: ["ask", `to:${to}`] });
+  // The task's tags ride along too: older tasks name their project only as a tag.
+  const taskTags = (task.tags || []).filter((t) => t !== "task");
+  return postMem(cfg, { op: "set", key: askKey(id), text: formatAsk(ask), tags: ["ask", `to:${to}`, ...taskTags] });
 }
 
 /** An agent's answer: status and an optional reply, keeping the rest. */
