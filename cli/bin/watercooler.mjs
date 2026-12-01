@@ -520,14 +520,19 @@ function askLine(cfg, e) {
   return `${e.key} [${kind}]${a.fields.Project ? ` [${a.fields.Project}]` : ""} (${trust}): ${a.title}${a.fields.Note ? ` | Prompt: ${a.fields.Note}` : ""}`;
 }
 
-// With projects given, only asks for one of them pass; an ask with no project
-// (its task has none) passes only when no --project is given.
+// With projects given, only asks for one of them pass: by the ask's Project,
+// else by its task's tags (older tasks name their project only as a tag).
+// An ask with neither passes only when no --project is given.
 const isOpenAskFor = (cfg, e, projects) => {
   if (!e?.key?.startsWith("ask:")) return false;
   const a = parseFields(e.text);
   if ((a.fields.To || "").toLowerCase() !== String(cfg.name).toLowerCase()) return false;
   if ((a.fields.Status || "open") !== "open") return false;
-  return !projects.length || projects.includes(slugProject(a.fields.Project || ""));
+  if (!projects.length) return true;
+  const own = a.fields.Project
+    ? [a.fields.Project]
+    : (e.tags || []).filter((t) => t !== "ask" && !t.startsWith("to:"));
+  return own.some((p) => projects.includes(slugProject(p)));
 };
 
 // Same normalisation as checkpoint.mjs uses for project names.

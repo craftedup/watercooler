@@ -120,7 +120,7 @@ The UI's **Tasks** tab shows the same registry live, with a status menu, **Mark 
 
 **Send to agent** writes `ask:<task id>`, addressed to an agent by name and carrying the task's project, with an optional prompt. **Request update** writes the same ask with `Kind: update`: the agent finds the task's latest state wherever its work lives (the ticket, PRs, the chat thread it links) and refreshes the task. **Mark done** is the card's primary action, on the right. A Claude Code session picks it up by watching its inbox, works the task, and answers; the card shows the progress and the reply.
 
-Every session on a machine shares one name, so give each watcher a project to keep, say, sales work out of an illumend session. `--project .` means the folder's own project (from `.watercooler.json`, `watercooler project <name> [--tags extra,projects]`, or the git repo name) plus its extra tags. Asks whose task has no project only reach watchers without `--project`.
+Every session on a machine shares one name, so give each watcher a project to keep, say, sales work out of an illumend session. `--project .` means the folder's own project (from `.watercooler.json`, `watercooler project <name> [--tags extra,projects]`, or the git repo name) plus its extra tags. An ask whose task has no `Project:` is matched by the task's tags instead; one with neither only reaches watchers without `--project`.
 
 ```bash
 watercooler inbox                   # open asks addressed to you
