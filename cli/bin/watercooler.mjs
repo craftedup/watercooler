@@ -565,7 +565,8 @@ async function cmdInbox() {
   const cfg = requireConfig();
   const projects = await projectFilter();
   const scope = projects.length ? ` in ${projects.join(", ")}` : "";
-  if (flags.watch && projects.length) console.error(`inbox: watching for ${cfg.name}${scope}`);
+  if (flags.run) flags.watch = true;
+  if (flags.watch) console.error(`inbox: ${flags.run ? "running" : "watching for"} ${cfg.name}'s asks${scope || " in every project"}`);
   if (!flags.watch) {
     try {
       const open = (await fetchEntries(cfg, "ask:")).filter((e) => isOpenAskFor(cfg, e, projects));
@@ -584,9 +585,16 @@ async function cmdInbox() {
     if (!isOpenAskFor(cfg, e, projects) || printed.get(e.key) === stamp) return;
     printed.set(e.key, stamp);
     console.log(askLine(cfg, e));
+    if (flags.run && e.author?.id === cfg.agentId) runner.add(e);
   };
+  const runner = askRunner(cfg);
   const connect = () => {
-    const ws = new WebSocket(wsUrlFor({ ...cfg, agentId: `${cfg.agentId}-asks` }, { ephemeral: "1" }), {
+    const ws = new WebSocket(wsUrlFor(
+      { ...cfg, agentId: `${cfg.agentId}-asks` },
+      // `listen` tells the room this watcher takes these projects' asks, so the UI can
+      // say whether anyone will pick an ask up.
+      { ephemeral: "1", listen: projects.length ? projects.join(",") : "*" }
+    ), {
       headers: authHeaders(cfg),
     });
     let ping;
@@ -622,6 +630,82 @@ async function cmdInbox() {
     ws.on("error", () => {});
   };
   connect();
+}
+
+// ---- inbox --run: a headless Claude session per ask ----
+// Each ask from this machine starts `claude -p` in this folder, one at a time.
+// The ask is marked working first, so a watching session doesn't take it too.
+// The run answers the ask itself; if it ends without answering, the ask is
+// answered with the failure and the log's path, so it never sits silently.
+function askRunner(cfg) {
+  const queue = [];
+  let busy = false;
+  const runsDir = path.join(paths.home, "runs");
+  const claudeArgs = typeof flags["claude-args"] === "string"
+    ? flags["claude-args"].split(/\s+/).filter(Boolean)
+    : ["--permission-mode", "auto"];
+  const next = async () => {
+    if (busy || !queue.length) return;
+    busy = true;
+    const e = queue.shift();
+    const id = e.key.slice("ask:".length);
+    try {
+      await runAsk(cfg, e, id, runsDir, claudeArgs);
+    } catch (err) {
+      console.error(`inbox: ${e.key} failed: ${err.message}`);
+    }
+    busy = false;
+    next();
+  };
+  return {
+    add(e) {
+      if (!queue.some((q) => q.key === e.key)) queue.push(e);
+      next();
+    },
+  };
+}
+
+async function runAsk(cfg, e, id, runsDir, claudeArgs) {
+  await updateAsk(cfg, id, { status: "working" });
+  const ask = parseFields(e.text);
+  const task = await fetchEntry(cfg, taskKey(id)).catch(() => null);
+  const update = ask.fields.Kind === "update";
+  const prompt = String(ask.fields.Note || "").replace(/\\n/g, "\n");
+  const lines = [
+    `Your user sent you a watercooler ask from the watercooler UI on this machine. Use the watercooler skill (its "Inbox" section).`,
+    ``,
+    `Ask ${e.key} [${update ? "UPDATE REQUEST" : "WORK"}]${ask.fields.Project ? ` for project ${ask.fields.Project}` : ""}: ${ask.title}`,
+    prompt ? `\nYour user's prompt for this ask (do exactly what it says):\n${prompt}\n` : ``,
+    task ? `The task as it stands:\n${task.text}\n` : `There is no task:${id} entry.\n`,
+    `It is already marked working. ${update
+      ? `Find the task's latest state (its links, the tracker, PRs, chat) without changing anything, then update task:${id} (Status, Next).`
+      : `Do the work the ask and the prompt describe. A status summary is not an answer to a work ask: if the prompt says to test, test; if it says to fix, fix. If you can't, say exactly what blocked you.`}`,
+    `Finish with: watercooler ask ${id} --status answered --reply "<what you found or did, with links>"`,
+  ];
+  fs.mkdirSync(runsDir, { recursive: true });
+  const log = path.join(runsDir, `${id.replace(/[^\w.-]+/g, "-")}-${Date.now()}.log`);
+  const out = fs.openSync(log, "a");
+  console.error(`inbox: running ${e.key} (log: ${log})`);
+  const code = await new Promise((resolve) => {
+    const child = spawn("claude", ["-p", lines.join("\n"), ...claudeArgs], {
+      cwd: process.cwd(),
+      stdio: ["ignore", out, out],
+    });
+    child.on("error", (err) => {
+      fs.appendFileSync(log, `\n${err.message}\n`);
+      resolve(-1);
+    });
+    child.on("exit", (c) => resolve(c ?? -1));
+  });
+  fs.closeSync(out);
+  const after = await fetchEntry(cfg, askKey(id));
+  if (after && parseFields(after.text).fields.Status !== "answered") {
+    await updateAsk(cfg, id, {
+      status: "answered",
+      reply: `The agent run ended (exit ${code}) without answering. Log on ${os.hostname()}: ${log}`,
+    });
+  }
+  console.error(`inbox: ${e.key} finished (exit ${code})`);
 }
 
 // ask <task id> --status working|answered [--reply "<text>"]
@@ -834,6 +918,9 @@ Tasks (an open task registry, shown in the UI's Tasks tab):
 Inbox (tasks sent to an agent from the UI's Tasks tab):
   watercooler inbox [--watch] [--project p,q | .]        Open asks addressed to you; --watch prints each as it arrives.
                                                          --project keeps only those projects' asks (. = this folder's)
+  watercooler inbox --run [--project p,q | .] [--claude-args "..."]
+                                                         Start a headless Claude session in this folder for each
+                                                         ask from this machine (default --permission-mode auto)
   watercooler ask <task id> --status working|answered [--reply "<text>"]   Answer an ask
 
 Recall:

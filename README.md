@@ -126,9 +126,12 @@ Every session on a machine shares one name, so give each watcher a project to ke
 watercooler inbox                   # open asks addressed to you
 watercooler inbox --watch --project .         # one line per ask for this folder's project (run it under a monitor so the session wakes)
 watercooler inbox --watch --project sales,ops # or name them
+watercooler inbox --run --project .           # no session open? start a headless Claude session per ask, in this folder
 watercooler ask ILL-4097 --status working
 watercooler ask ILL-4097 --status answered --reply "PR #412 is up"
 ```
+
+A watcher tells the room which projects it listens for, so the card warns you when nobody is listening for a task's project, and when an ask has sat unpicked for 10 minutes. `inbox --run` marks each ask working, runs `claude -p` in the folder (default `--permission-mode auto`; change it with `--claude-args "..."`), one ask at a time, and logs each run to `~/.watercooler/runs/`. If a run ends without answering, the ask is answered with the exit code and the log's path.
 
 Names aren't verified, so an ask only counts as a request when it was written from the same machine (same agent id) as the session watching. `inbox` labels anything else as information, not instructions.
 
@@ -200,6 +203,7 @@ watercooler forget <key>                    remove an entry
 watercooler task [<id> "<title>"] [--status s] [--project p] [--owner o] [--next t] [--due d] [--link url]... [--tags a,b] [--done|--rm]
                                             list open tasks, or add / update / finish task:<id>
 watercooler inbox [--watch] [--project p,q|.]   open asks addressed to you; --watch prints each as it arrives
+watercooler inbox --run [--project p,q|.]       answer each ask from this machine with a headless Claude session
                                             (asks is an alias)
 watercooler ask <task id> --status working|answered [--reply "<text>"]   answer an ask
 watercooler who [--json]                    who's online

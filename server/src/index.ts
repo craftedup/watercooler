@@ -98,6 +98,13 @@ interface Agent {
   name: string;
   repo: string;
   ephemeral?: boolean;
+  /** Projects an inbox watcher takes asks for ("*" = all); set only on watchers. */
+  listen?: string[];
+}
+
+interface Listener {
+  name: string;
+  projects: string[];
 }
 
 interface Entry {
@@ -116,7 +123,19 @@ function parseAgent(url: URL): Agent {
     name: url.searchParams.get("name") || "anon",
     repo: url.searchParams.get("repo") || "",
     ephemeral: url.searchParams.get("ephemeral") === "1",
+    listen: parseListen(url.searchParams.get("listen")),
   };
+}
+
+/** `listen=a,b` from an inbox watcher: the projects it takes asks for. */
+function parseListen(raw: string | null): string[] | undefined {
+  if (raw === null) return undefined;
+  const out = raw
+    .split(",")
+    .map((p) => p.trim().toLowerCase().slice(0, 60))
+    .filter(Boolean)
+    .slice(0, 20);
+  return out.length ? out : ["*"];
 }
 
 function cleanAgent(a: Partial<Agent> | undefined): Agent {
@@ -167,10 +186,11 @@ export class SessionRoom extends DurableObject<Env> {
         type: "snapshot",
         entries: await this.entries(),
         agents: await this.presence(),
+        listeners: this.listeners(),
       })
     );
 
-    if (!agent.ephemeral) await this.broadcastPresence();
+    if (!agent.ephemeral || agent.listen) await this.broadcastPresence();
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -189,7 +209,7 @@ export class SessionRoom extends DurableObject<Env> {
     try {
       ws.close();
     } catch {}
-    if (!a?.ephemeral) await this.broadcastPresence();
+    if (!a?.ephemeral || a.listen) await this.broadcastPresence(ws);
   }
 
   async webSocketError(): Promise<void> {
@@ -297,8 +317,22 @@ export class SessionRoom extends DurableObject<Env> {
     return [...seen.values()];
   }
 
-  private async broadcastPresence(): Promise<void> {
-    this.broadcast({ type: "presence", ts: Date.now(), agents: await this.presence() });
+  /** Inbox watchers, by name: who will pick up an ask, and for which projects. */
+  private listeners(except?: WebSocket): Listener[] {
+    const byName = new Map<string, Set<string>>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except) continue;
+      const a = ws.deserializeAttachment() as Agent | null;
+      if (!a?.listen) continue;
+      const set = byName.get(a.name) || new Set<string>();
+      a.listen.forEach((p) => set.add(p));
+      byName.set(a.name, set);
+    }
+    return [...byName].map(([name, set]) => ({ name, projects: [...set] }));
+  }
+
+  private async broadcastPresence(closing?: WebSocket): Promise<void> {
+    this.broadcast({ type: "presence", ts: Date.now(), agents: await this.presence(), listeners: this.listeners(closing) });
   }
 
   private broadcast(obj: unknown): void {

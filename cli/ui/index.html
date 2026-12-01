@@ -230,6 +230,8 @@
   .tsend textarea { flex: 1 1 100%; min-height: 64px; resize: vertical; cursor: text; line-height: 1.4; padding: 6px 9px; }
   .tsend .hint { margin-left: auto; align-self: center; font-size: 12px; color: var(--muted); }
   .task .ask { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); }
+  .task .ask .warn { display: block; margin-top: 4px; color: var(--amber); }
+  .tsend .ask { flex-basis: 100%; }
   .task .ask strong { color: var(--text); font-weight: 500; }
   .task .ask .reply { display: block; color: var(--text); white-space: pre-wrap; margin-top: 2px; }
   .task .terr { color: var(--bad); font-size: 13px; margin: 6px 0 0; }
@@ -322,6 +324,7 @@
     filter: { kind: null, tag: null, author: null }, q: "",
     es: null, snapshotLoaded: false, view: "projects",
     me: null, sendOpen: new Set(), busy: new Set(), taskErr: new Map(),
+    listeners: [], // inbox watchers: [{ name, projects }] ("*" = every project)
   };
 
   const store = {
@@ -562,14 +565,35 @@
     }
     return f;
   }
-  function askHtml(id) {
+  // Mirrors the CLI's slugProject, so a task's Project matches a watcher's --project.
+  const slugProject = (v) => String(v).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  // A task's projects: its Project field, else its tags (older tasks name it only as a tag).
+  function taskProjects(t) {
+    const p = (t.fields.find(([n]) => n === "Project") || [])[1];
+    return p ? [slugProject(p)] : (t.e.tags || []).filter((x) => x !== "task").map(slugProject);
+  }
+  // Is an inbox watcher running as `name` that takes this task's asks?
+  function listening(name, t) {
+    const projects = taskProjects(t);
+    return state.listeners.some((l) => l.name.toLowerCase() === String(name || "").toLowerCase()
+      && (l.projects.includes("*") || l.projects.some((p) => projects.includes(p))));
+  }
+  function noListenerHtml(name, t) {
+    const proj = taskProjects(t)[0];
+    return `<span class="warn">No session is listening for ${esc(name || "?")}${proj ? ` in <strong>${esc(proj)}</strong>` : ""}. It will wait until one runs <span class="mono">watercooler inbox --run --project ${esc(proj || ".")}</span> (or <span class="mono">--watch</span> in a session).</span>`;
+  }
+  const UNPICKED = 10 * 60e3;
+  function askHtml(id, t) {
     const a = askOf(id);
     if (!a) return "";
     const update = a.kind === "update";
     const status = (update
       ? { open: "waiting for the agent", working: "agent is checking", answered: "updated" }
       : { open: "sent, waiting for the agent", working: "agent is working on it", answered: "answered" })[a.status] || a.status || "sent";
-    return `<p class="ask">${update ? "Update requested from" : "Sent to"} <strong>${esc(a.to || "?")}</strong> · ${esc(status)} · ${esc(ago(a.e.ts))}${a.reply ? `<span class="reply">${linkify(a.reply)}</span>` : ""}</p>`;
+    let warn = "";
+    if (a.status === "open" && t && !listening(a.to, t)) warn = noListenerHtml(a.to, t);
+    else if (a.status === "open" && Date.now() - a.e.ts > UNPICKED) warn = `<span class="warn">Nobody has picked this up for ${esc(ago(a.e.ts).replace(/ ago$/, ""))}.</span>`;
+    return `<p class="ask">${update ? "Update requested from" : "Sent to"} <strong>${esc(a.to || "?")}</strong> · ${esc(status)} · ${esc(ago(a.e.ts))}${a.reply ? `<span class="reply">${linkify(a.reply)}</span>` : ""}${warn}</p>`;
   }
   function agentNames() {
     const names = new Set(state.me ? [state.me] : []);
@@ -587,6 +611,7 @@
           <button type="submit">Send</button>
           <button type="button" data-tsend="${id}">Cancel</button>
           <span class="hint">⌘/Ctrl+Enter to send</span>
+          ${listening(state.me, t) ? "" : `<p class="ask">${noListenerHtml(state.me, t)}</p>`}
         </form>`
       : "";
     return `<div class="tact">
@@ -641,7 +666,7 @@
             ${t.title ? `<p class="ttitle">${esc(t.title)}</p>` : ""}
             ${t.fields.length ? `<dl class="lines">${t.fields.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${linkify(v)}</dd>`).join("")}</dl>` : ""}
             ${(t.e.tags || []).filter((g) => g !== "task").length ? `<span class="tags">${t.e.tags.filter((g) => g !== "task").map((g) => `<button class="tag" data-f="tag" data-v="${esc(g)}">${esc(g)}</button>`).join("")}</span>` : ""}
-            ${askHtml(t.id)}
+            ${askHtml(t.id, t)}
             ${taskActions(t)}
           </div>
         </div>`).join("")}
@@ -703,12 +728,15 @@
       } else if (m.type === "snapshot") {
         state.entries = new Map((m.entries || []).map((e) => [e.id, e]));
         state.agents = m.agents || [];
+        state.listeners = m.listeners || [];
         state.snapshotLoaded = true;
         renderAll();
       } else if (m.type === "presence") {
         state.agents = m.agents || [];
+        if (m.listeners) state.listeners = m.listeners;
         renderWho();
         if (state.view === "projects") renderProjects();
+        else if (state.view === "tasks" && !state.sendOpen.size) renderMain(); // don't wipe a prompt being typed
       } else if (m.type === "mem") {
         const who = m.from?.name || "someone";
         if (m.op === "set" && m.entry) {
